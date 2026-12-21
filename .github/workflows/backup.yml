@@ -1,0 +1,106 @@
+# Automatic daily backup of the cloud database + free-plan usage alert.
+#
+# Secrets needed (repository Settings > Secrets and variables > Actions):
+#   BACKUP_DATABASE_URL   the PostgreSQL connection string (Neon)
+#   BACKUP_PASSPHRASE     a password of 20+ characters that encrypts the backup file
+name: Daily backup
+
+on:
+  schedule:
+    - cron: "37 1 * * *"      # every day at 01:37 UTC
+  workflow_dispatch:           # adds a "Run workflow" button
+
+permissions:
+  contents: write              # only to publish the encrypted file under Releases
+
+concurrency: backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LIMIT_MB: 1024           # storage of the free Neon plan
+      ALERT_PERCENT: 80
+    steps:
+      - name: Start a temporary PostgreSQL
+        run: |
+          docker run -d --name check -e POSTGRES_PASSWORD=temporary postgres:alpine
+          for i in $(seq 60); do
+            docker exec check psql -U postgres -h 127.0.0.1 -qc "SELECT 1" >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          exit 1
+        env:
+          PGPASSWORD: temporary
+
+      - name: Dump the cloud database
+        env:
+          SOURCE: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE" || { echo "::error::The secret BACKUP_DATABASE_URL is missing"; exit 1; }
+          SOURCE="${SOURCE/-pooler./.}"      # a dump needs the direct connection
+          echo "::add-mask::$SOURCE"
+          docker exec check pg_dump "$SOURCE" --format=custom --no-owner --no-acl --schema=public > backup.dump
+          docker exec check psql "$SOURCE" -XAtc "SELECT pg_database_size(current_database())" > size.txt
+          ls -l backup.dump
+
+      - name: Prove that the backup can be restored
+        run: |
+          set -euo pipefail
+          docker exec check createdb -U postgres copy
+          docker exec check psql -U postgres -d copy -qc "DROP SCHEMA public CASCADE"
+          docker exec -i check pg_restore -U postgres -d copy --no-owner --exit-on-error < backup.dump
+          docker exec check psql -U postgres -d copy -XAtc "
+            SELECT 'users ' || count(*) FROM users UNION ALL
+            SELECT 'courses ' || count(*) FROM courses UNION ALL
+            SELECT 'submissions ' || count(*) FROM submissions UNION ALL
+            SELECT 'files ' || count(*) FROM files" | tee counts.txt
+          bad=$(docker exec check psql -U postgres -d copy -XAtc \
+            "SELECT count(*) FROM files WHERE encode(sha256(data), 'hex') <> sha256")
+          test "$bad" = 0 || { echo "::error::$bad damaged PDF files in the backup"; exit 1; }
+          grep -q '^users [1-9]' counts.txt
+
+      - name: Encrypt
+        env:
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test "${#PASSPHRASE}" -ge 20 || { echo "::error::BACKUP_PASSPHRASE must have 20+ characters"; exit 1; }
+          gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 \
+            --output backup.dump.gpg backup.dump <<< "$PASSPHRASE"
+          rm backup.dump
+
+      - name: Keep the encrypted copy permanently
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # One release per month; release files have no expiry date.
+          tag="backups-$(date -u +%Y-%m)"
+          file="darsak-wasel-$(date -u +%Y-%m-%d).dump.gpg"
+          mv backup.dump.gpg "$file"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --prerelease \
+            --title "Encrypted backups $(date -u +%Y-%m)" --notes "Automatic daily database backups (AES-256)."
+          gh release upload "$tag" "$file" --clobber
+
+      - name: Usage report and budget alert
+        run: |
+          set -euo pipefail
+          used=$(( $(cat size.txt) / 1048576 ))
+          percent=$(( used * 100 / LIMIT_MB ))
+          {
+            echo "## Backup finished and restore-tested"
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Date (UTC) | $(date -u '+%Y-%m-%d %H:%M') |"
+            sed 's/^\([a-z]*\) \(.*\)$/| Restored \1 | \2 |/' counts.txt
+            echo "| Database size | $used MB of $LIMIT_MB MB ($percent%) |"
+            echo "| Alert level | $ALERT_PERCENT% |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$percent" -ge "$ALERT_PERCENT" ]; then
+            echo "::error::Usage alert: $percent% of the free storage is used"
+            exit 1                     # GitHub e-mails the owner when a run fails
+          fi
