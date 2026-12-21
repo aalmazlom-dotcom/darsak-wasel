@@ -1,0 +1,36 @@
+# Render Blueprint: creates the database and the website together.
+# Both use the free plan. Nothing here costs money.
+databases:
+  - name: darsak-wasel-db
+    plan: free                 # 1 GB; expires 30 days after creation (see README)
+    region: frankfurt
+    databaseName: darsak_wasel
+    user: darsak
+    postgresMajorVersion: "16"
+    ipAllowList: []            # reachable only from inside Render, not from the internet
+
+services:
+  - type: web
+    name: darsak-wasel
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL      # filled in by Render
+        fromDatabase:
+          name: darsak-wasel-db
+          property: connectionString
+      - key: SECRET_KEY        # random value made by Render
+        generateValue: true
+      - key: ADMIN_PASSWORD    # Render asks you to type it once
+        sync: false
+      - key: DEMO_PASSWORD     # Render asks you to type it once
+        sync: false
+      - key: SEED_DEMO
+        value: "true"
+      - key: MAX_PDF_MB
+        value: "10"
