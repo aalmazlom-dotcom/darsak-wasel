@@ -10,7 +10,7 @@ const T = {
   home: ['الرئيسية', 'Home'], courses: ['المساقات', 'Courses'], grades: ['علاماتي', 'My grades'],
   announcements: ['الإعلانات', 'Announcements'], notifications: ['الإشعارات', 'Notifications'],
   navNews: ['الإعلانات', 'News'],
-  account: ['حسابي', 'Account'], users: ['المستخدمون', 'Users'], system: ['النظام', 'System'], back: ['رجوع', 'Back'],
+  account: ['حسابي', 'Account'], users: ['الأعضاء', 'Users'], system: ['النظام', 'System'], back: ['رجوع', 'Back'],
   // roles
   admin: ['مدير النظام', 'Administrator'], instructor: ['دكتور جامعي', 'Instructor'], student: ['طالب', 'Student'],
   allRoles: ['كل الأدوار', 'All roles'], role: ['الدور', 'Role'],
