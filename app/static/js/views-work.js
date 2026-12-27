@@ -181,7 +181,7 @@ async function gradingArea(a, reload) {
       } catch (error) { fail(error); } finally { save.disabled = false; }
     });
     return h('li', { class: 'work' }, head, facts(t('submittedAt', { d: dateTime(s.submitted_at) })),
-      s.answer_text && h('p', { class: 'pre', dir: 'auto' }, s.answer_text), pdfActions(s.file, { keep: false }), form);
+      s.answer_text && h('p', { class: 'pre', dir: 'auto' }, s.answer_text), pdfActions(s.file), form);
   }, t('noStudents')));
 }
 
